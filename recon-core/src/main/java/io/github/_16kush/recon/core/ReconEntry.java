@@ -22,12 +22,41 @@ public record ReconEntry(
         Map<String, String> attributes) {
 
     /**
-     * Canonical ordering used inside watermark-close buckets: {@code (bookingDate, entryId, side)}.
+     * Canonical ordering used inside watermark-close buckets: {@code (bookingDate, entryId, side)},
+     * with deterministic tie-breakers across remaining fields so identical keys never depend on
+     * arrival order.
      */
     public static final Comparator<ReconEntry> BUCKET_ORDER = Comparator
             .comparing(ReconEntry::bookingDate)
             .thenComparing(ReconEntry::entryId)
-            .thenComparing(ReconEntry::side);
+            .thenComparing(ReconEntry::side)
+            .thenComparing(ReconEntry::eventTime)
+            .thenComparing(e -> e.amount().currencyCode())
+            .thenComparingLong(e -> e.amount().minorUnits())
+            .thenComparing(ReconEntry::compareAttributes);
+
+    private static int compareAttributes(ReconEntry a, ReconEntry b) {
+        if (a.attributes.equals(b.attributes)) {
+            return 0;
+        }
+        java.util.TreeMap<String, String> left = new java.util.TreeMap<>(a.attributes);
+        java.util.TreeMap<String, String> right = new java.util.TreeMap<>(b.attributes);
+        var li = left.entrySet().iterator();
+        var ri = right.entrySet().iterator();
+        while (li.hasNext() && ri.hasNext()) {
+            var le = li.next();
+            var re = ri.next();
+            int kc = le.getKey().compareTo(re.getKey());
+            if (kc != 0) {
+                return kc;
+            }
+            int vc = le.getValue().compareTo(re.getValue());
+            if (vc != 0) {
+                return vc;
+            }
+        }
+        return Integer.compare(left.size(), right.size());
+    }
 
     public ReconEntry {
         Objects.requireNonNull(entryId, "entryId must not be null");
