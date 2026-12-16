@@ -73,9 +73,36 @@ final class BucketMatcher {
 
         matchExact(lefts, rights, leftMatched, rightMatched, maxLagDays, sink);
 
+        if (policy.maxSplitCardinality() >= 2) {
+            matchSplitsOneToMany(
+                    lefts, rights, leftMatched, rightMatched, 0L, maxLagDays, policy.maxSplitCardinality(), sink);
+            matchSplitsManyToOne(
+                    lefts, rights, leftMatched, rightMatched, 0L, maxLagDays, policy.maxSplitCardinality(), sink);
+        }
+
         if (policy.amountToleranceMinor() > 0L) {
             matchTolerance(
                     lefts, rights, leftMatched, rightMatched, policy.amountToleranceMinor(), maxLagDays, sink);
+            if (policy.maxSplitCardinality() >= 2) {
+                matchSplitsOneToMany(
+                        lefts,
+                        rights,
+                        leftMatched,
+                        rightMatched,
+                        policy.amountToleranceMinor(),
+                        maxLagDays,
+                        policy.maxSplitCardinality(),
+                        sink);
+                matchSplitsManyToOne(
+                        lefts,
+                        rights,
+                        leftMatched,
+                        rightMatched,
+                        policy.amountToleranceMinor(),
+                        maxLagDays,
+                        policy.maxSplitCardinality(),
+                        sink);
+            }
         }
 
         List<ReconEntry> remLeft = unmatched(lefts, leftMatched);
@@ -218,6 +245,90 @@ final class BucketMatcher {
                     sink.accept(new ReconEvent.MatchedTolerance(left, rights.get(bestRight), signedDelta));
                 }
             }
+        }
+    }
+
+    private static void matchSplitsOneToMany(
+            List<ReconEntry> lefts,
+            List<ReconEntry> rights,
+            boolean[] leftMatched,
+            boolean[] rightMatched,
+            long toleranceMinor,
+            int maxLagDays,
+            int maxSplitCardinality,
+            Consumer<ReconEvent> sink) {
+        for (int l = 0; l < lefts.size(); l++) {
+            if (leftMatched[l]) {
+                continue;
+            }
+            ReconEntry left = lefts.get(l);
+            List<Integer> candIndices = new ArrayList<>();
+            List<ReconEntry> candEntries = new ArrayList<>();
+            for (int r = 0; r < rights.size(); r++) {
+                if (!rightMatched[r] && dateLagDays(left.bookingDate(), rights.get(r).bookingDate()) <= maxLagDays) {
+                    candIndices.add(r);
+                    candEntries.add(rights.get(r));
+                }
+            }
+            if (candEntries.size() < 2) {
+                continue;
+            }
+            SplitMatcher.Match match = SplitMatcher.findBest(
+                    left.amount().minorUnits(), candEntries, toleranceMinor, maxSplitCardinality);
+            if (match == null) {
+                continue;
+            }
+            leftMatched[l] = true;
+            List<ReconEntry> chosen = new ArrayList<>(match.candidatePositions().length);
+            for (int pos : match.candidatePositions()) {
+                int rIdx = candIndices.get(pos);
+                rightMatched[rIdx] = true;
+                chosen.add(rights.get(rIdx));
+            }
+            long deltaMinor = Math.negateExact(match.signedDiffFromTarget());
+            sink.accept(new ReconEvent.MatchedSplitOneToMany(left, chosen, deltaMinor));
+        }
+    }
+
+    private static void matchSplitsManyToOne(
+            List<ReconEntry> lefts,
+            List<ReconEntry> rights,
+            boolean[] leftMatched,
+            boolean[] rightMatched,
+            long toleranceMinor,
+            int maxLagDays,
+            int maxSplitCardinality,
+            Consumer<ReconEvent> sink) {
+        for (int r = 0; r < rights.size(); r++) {
+            if (rightMatched[r]) {
+                continue;
+            }
+            ReconEntry right = rights.get(r);
+            List<Integer> candIndices = new ArrayList<>();
+            List<ReconEntry> candEntries = new ArrayList<>();
+            for (int l = 0; l < lefts.size(); l++) {
+                if (!leftMatched[l] && dateLagDays(lefts.get(l).bookingDate(), right.bookingDate()) <= maxLagDays) {
+                    candIndices.add(l);
+                    candEntries.add(lefts.get(l));
+                }
+            }
+            if (candEntries.size() < 2) {
+                continue;
+            }
+            SplitMatcher.Match match = SplitMatcher.findBest(
+                    right.amount().minorUnits(), candEntries, toleranceMinor, maxSplitCardinality);
+            if (match == null) {
+                continue;
+            }
+            rightMatched[r] = true;
+            List<ReconEntry> chosen = new ArrayList<>(match.candidatePositions().length);
+            for (int pos : match.candidatePositions()) {
+                int lIdx = candIndices.get(pos);
+                leftMatched[lIdx] = true;
+                chosen.add(lefts.get(lIdx));
+            }
+            long deltaMinor = match.signedDiffFromTarget();
+            sink.accept(new ReconEvent.MatchedSplitManyToOne(chosen, right, deltaMinor));
         }
     }
 
