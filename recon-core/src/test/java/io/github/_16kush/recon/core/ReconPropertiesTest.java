@@ -24,8 +24,9 @@ class ReconPropertiesTest {
     private static final Instant BASE_TIME = Instant.parse("2026-12-01T00:00:00Z");
 
     @Property(tries = 250)
-    void perCurrencyConservationAndCompletenessHold(@ForAll("entries") @Size(max = 80) List<ReconEntry> entries) {
-        ReconPolicy policy = ReconPolicy.exact(List.of("ref"), Duration.ofSeconds(30));
+    void perCurrencyConservationAndCompletenessHoldWithToleranceAndSplits(
+            @ForAll("entries") @Size(max = 80) List<ReconEntry> entries,
+            @ForAll("tolerancePolicies") ReconPolicy policy) {
         List<ReconEvent> events = new ArrayList<>();
 
         ConservationChecker.Report report;
@@ -43,16 +44,28 @@ class ReconPropertiesTest {
     }
 
     @Property(tries = 200)
-    void arrivalOrderInsideWindowDoesNotChangeEvents(
+    void arrivalOrderInsideWindowDoesNotChangeEventsWithSplitsAndTolerance(
             @ForAll("windowedEntries") @Size(max = 60) List<ReconEntry> entries,
+            @ForAll("windowedTolerancePolicies") ReconPolicy policy,
             @ForAll long seed) {
-        ReconPolicy policy = ReconPolicy.exact(List.of("ref"), Duration.ofDays(30));
-
         List<ReconEvent> baseline = runSingleStream(entries, policy);
         List<ReconEntry> shuffled = new ArrayList<>(entries);
         Collections.shuffle(shuffled, new Random(seed));
         List<ReconEvent> permuted = runSingleStream(shuffled, policy);
 
+        assertThat(permuted).isEqualTo(baseline);
+    }
+
+    @Property(tries = 150)
+    void splitResidualDeltasAreCountedInConservationTotals(
+            @ForAll("splitBatches") List<ReconEntry> batch,
+            @ForAll long seed) {
+        ReconPolicy policy = new ReconPolicy(List.of("ref"), 5L, 2, Duration.ofDays(30), 4, List.of());
+        List<ReconEntry> shuffled = new ArrayList<>(batch);
+        Collections.shuffle(shuffled, new Random(seed));
+
+        List<ReconEvent> baseline = runSingleStream(batch, policy);
+        List<ReconEvent> permuted = runSingleStream(shuffled, policy);
         assertThat(permuted).isEqualTo(baseline);
     }
 
@@ -90,6 +103,58 @@ class ReconPropertiesTest {
     @Provide
     Arbitrary<List<ReconEntry>> windowedEntries() {
         return entry(Arbitraries.longs().between(0, 600)).list();
+    }
+
+    @Provide
+    Arbitrary<ReconPolicy> tolerancePolicies() {
+        return Combinators.combine(
+                        Arbitraries.longs().between(0, 10),
+                        Arbitraries.integers().between(0, 3),
+                        Arbitraries.integers().between(1, 4))
+                .as((tol, lag, maxSplit) ->
+                        new ReconPolicy(List.of("ref"), tol, lag, Duration.ofSeconds(30), maxSplit, List.of()));
+    }
+
+    @Provide
+    Arbitrary<ReconPolicy> windowedTolerancePolicies() {
+        return Combinators.combine(
+                        Arbitraries.longs().between(0, 10),
+                        Arbitraries.integers().between(0, 3),
+                        Arbitraries.integers().between(1, 4))
+                .as((tol, lag, maxSplit) ->
+                        new ReconPolicy(List.of("ref"), tol, lag, Duration.ofDays(30), maxSplit, List.of()));
+    }
+
+    @Provide
+    Arbitrary<List<ReconEntry>> splitBatches() {
+        return Combinators.combine(
+                        Arbitraries.of("USD", "INR", "EUR"),
+                        Arbitraries.longs().between(100, 1000),
+                        Arbitraries.longs().between(100, 1000),
+                        Arbitraries.longs().between(-4, 4),
+                        Arbitraries.integers().between(0, 2))
+                .as((cur, part1, part2, residual, lag) -> List.of(
+                        new ReconEntry(
+                                "L-batch",
+                                Side.LEFT,
+                                BASE_TIME,
+                                BASE_DATE,
+                                Money.ofMinor(part1 + part2 + residual, cur),
+                                Map.of("ref", "SPLIT")),
+                        new ReconEntry(
+                                "R-1",
+                                Side.RIGHT,
+                                BASE_TIME.plusSeconds(10),
+                                BASE_DATE.plusDays(lag),
+                                Money.ofMinor(part1, cur),
+                                Map.of("ref", "SPLIT")),
+                        new ReconEntry(
+                                "R-2",
+                                Side.RIGHT,
+                                BASE_TIME.plusSeconds(20),
+                                BASE_DATE.plusDays(lag),
+                                Money.ofMinor(part2, cur),
+                                Map.of("ref", "SPLIT"))));
     }
 
     @Provide
