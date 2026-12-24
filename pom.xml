@@ -23,6 +23,7 @@
     <modules>
         <module>recon-core</module>
         <module>recon-cli</module>
+        <module>recon-store-jdbc</module>
     </modules>
 
     <properties>
