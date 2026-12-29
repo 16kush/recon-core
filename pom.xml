@@ -23,6 +23,7 @@
     <modules>
         <module>recon-core</module>
         <module>recon-cli</module>
+        <module>recon-store-jdbc</module>
     </modules>
 
     <properties>
@@ -75,9 +76,11 @@
                 <version>${picocli.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-databind</artifactId>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
                 <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <dependency>
                 <groupId>org.yaml</groupId>
