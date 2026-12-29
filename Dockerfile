@@ -3,6 +3,9 @@ WORKDIR /src
 COPY pom.xml .
 COPY recon-core/pom.xml recon-core/
 COPY recon-cli/pom.xml recon-cli/
+COPY recon-store-jdbc/pom.xml recon-store-jdbc/
+COPY recon-otel/pom.xml recon-otel/
+COPY recon-bench/pom.xml recon-bench/
 COPY recon-core/src recon-core/src
 COPY recon-cli/src recon-cli/src
 RUN mvn -B -ntp -pl recon-cli -am -DskipTests package
