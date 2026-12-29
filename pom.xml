@@ -25,6 +25,7 @@
         <module>recon-cli</module>
         <module>recon-store-jdbc</module>
         <module>recon-otel</module>
+        <module>recon-bench</module>
     </modules>
 
     <properties>
